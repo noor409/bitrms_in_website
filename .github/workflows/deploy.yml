@@ -63,6 +63,7 @@ jobs:
           script: |
             cd ~/bitrms-deploy
             touch .env
+            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u noor409 --password-stdin
             docker compose pull
             docker compose up -d --remove-orphans
             docker image prune -f
@@ -93,6 +94,7 @@ jobs:
           script: |
             cd ~/bitrms-deploy
             touch .env
+            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u noor409 --password-stdin
             docker compose pull
             docker compose up -d --remove-orphans
             docker image prune -f
