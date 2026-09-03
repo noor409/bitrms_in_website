@@ -1,0 +1,3 @@
+bitrms.in, www.bitrms.in {
+	reverse_proxy web:3000
+}

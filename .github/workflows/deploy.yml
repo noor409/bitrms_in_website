@@ -66,3 +66,33 @@ jobs:
             docker compose pull
             docker compose up -d --remove-orphans
             docker image prune -f
+
+  # Dedicated server for the real bitrms.in / www.bitrms.in domains (kept
+  # separate from the box above, which already runs another app on ports
+  # 80/443 — this one is exclusively BITRMS + Caddy for automatic HTTPS).
+  deploy-bitrms-in:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.BITRMS_PROD_HOST }}
+          username: ${{ secrets.BITRMS_PROD_USER }}
+          key: ${{ secrets.BITRMS_PROD_SSH_KEY }}
+          source: "deploy/bitrms-in/docker-compose.yml,deploy/bitrms-in/Caddyfile"
+          target: "~/bitrms-deploy"
+          strip_components: 2
+
+      - uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.BITRMS_PROD_HOST }}
+          username: ${{ secrets.BITRMS_PROD_USER }}
+          key: ${{ secrets.BITRMS_PROD_SSH_KEY }}
+          script: |
+            cd ~/bitrms-deploy
+            touch .env
+            docker compose pull
+            docker compose up -d --remove-orphans
+            docker image prune -f

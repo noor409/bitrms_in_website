@@ -1,0 +1,33 @@
+# Runs the pre-built image on the dedicated bitrms.in server, fronted by
+# Caddy for automatic HTTPS. CI builds and pushes the image; this file only
+# pulls and runs it — same image as new.bitrms.in, different domain.
+#
+# On the server, create a `.env` file next to this one containing:
+#   RESEND_API_KEY=your-key-here   (optional — omit to use the mailto fallback)
+services:
+  web:
+    image: ghcr.io/noor409/bitrms_in_website:latest
+    container_name: bitrms-website
+    restart: unless-stopped
+    expose:
+      - "3000"
+    env_file:
+      - .env
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: bitrms-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  caddy_data:
+  caddy_config:
