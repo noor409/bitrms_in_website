@@ -36,7 +36,7 @@ export const metadata: Metadata = {
 
 const themeInitScript = `
   try {
-    if (localStorage.getItem('theme') === 'light') {
+    if (localStorage.getItem('theme') !== 'dark') {
       var el = document.documentElement;
       el.setAttribute('data-theme', 'light');
       var vars = ${JSON.stringify(lightThemeVars)};
