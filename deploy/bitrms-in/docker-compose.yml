@@ -13,11 +13,24 @@ services:
       - "3000"
     env_file:
       - .env
+    # The box is a t3.micro (1 GB RAM). Capping the app means a memory spike
+    # gets this container OOM-killed and restarted, instead of starving the
+    # whole VM until it hangs (which took the site down in Nov 2026).
+    mem_limit: 512m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     image: caddy:2-alpine
     container_name: bitrms-caddy
     restart: unless-stopped
+    mem_limit: 128m
+    logging: *default-logging
     ports:
       - "80:80"
       - "443:443"

@@ -92,6 +92,14 @@ jobs:
           username: ${{ secrets.BITRMS_PROD_USER }}
           key: ${{ secrets.BITRMS_PROD_SSH_KEY }}
           script: |
+            # 1 GB RAM box: make sure a 2 GB swapfile exists so memory spikes
+            # slow the server down instead of hanging it. Idempotent.
+            if ! sudo swapon --show | grep -q /swapfile; then
+              [ -f /swapfile ] || { sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile; }
+              sudo swapon /swapfile
+              grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+            fi
+            echo "--- health ---"; free -h; df -h /; sudo dmesg 2>/dev/null | grep -iE "out of memory|killed process" | tail -5 || true
             cd ~/bitrms-deploy
             touch .env
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u noor409 --password-stdin
