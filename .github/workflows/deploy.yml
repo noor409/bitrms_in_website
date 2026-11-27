@@ -45,6 +45,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Read-only health check, so a failed copy below can be diagnosed
+      # (e.g. a full disk) from the Actions log without logging in.
+      - uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            df -h / /tmp; free -h; ls -ld ~/bitrms-deploy ~/bitrms-deploy/* || true
+
       # Keeps the server's docker-compose.yml in sync with the repo, without
       # touching the .env file that already lives there.
       - uses: appleboy/scp-action@v0.1.7
@@ -92,14 +102,33 @@ jobs:
           username: ${{ secrets.BITRMS_PROD_USER }}
           key: ${{ secrets.BITRMS_PROD_SSH_KEY }}
           script: |
-            # 1 GB RAM box: make sure a 2 GB swapfile exists so memory spikes
-            # slow the server down instead of hanging it. Idempotent.
+            # Small box (1 GB RAM, ~7 GB disk). In Nov 2026 the disk hit 100%
+            # and the VM hung. Reclaim space BEFORE pulling anything.
+            echo "--- disk before cleanup ---"; df -h /
+            # Unused images/containers/build cache only — running containers
+            # and named volumes (Caddy's TLS certs) are kept.
+            docker system prune -af || true
+            sudo sh -c 'truncate -s 0 /var/lib/docker/containers/*/*-json.log' || true
+            sudo journalctl --vacuum-size=50M || true
+            sudo apt-get clean || true
+            # Drop a half-created swapfile left by an earlier failed attempt.
+            if [ -f /swapfile ] && ! sudo swapon --show | grep -q /swapfile; then sudo rm -f /swapfile; fi
+            echo "--- biggest dirs ---"; sudo du -xh --max-depth=2 / 2>/dev/null | sort -rh | head -12
+
+            # 1 GB swap so memory spikes slow the box down instead of hanging
+            # it — only when there's room to spare for it.
             if ! sudo swapon --show | grep -q /swapfile; then
-              [ -f /swapfile ] || { sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile; }
-              sudo swapon /swapfile
-              grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+              if [ "$(df --output=avail -k / | tail -1)" -gt 3000000 ]; then
+                sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+                grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+              else
+                echo "::warning::Not enough free disk for swap — grow the EBS volume"
+              fi
             fi
-            echo "--- health ---"; free -h; df -h /; sudo dmesg 2>/dev/null | grep -iE "out of memory|killed process" | tail -5 || true
+            echo "--- health ---"; free -h; df -h /
+
+            # From here on, any failure fails the job (it used to pass silently).
+            set -e
             cd ~/bitrms-deploy
             touch .env
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u noor409 --password-stdin
