@@ -45,15 +45,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Read-only health check, so a failed copy below can be diagnosed
-      # (e.g. a full disk) from the Actions log without logging in.
+      # Free disk space before copying anything (the disk hit 100% in Nov
+      # 2026 and the copy below failed). This box also runs another app, so
+      # only clean things that can't affect it: dangling images, build cache,
+      # system journal, apt cache, and this app's own container log.
       - uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
-            df -h / /tmp; free -h; ls -ld ~/bitrms-deploy ~/bitrms-deploy/* || true
+            echo "--- disk before ---"; df -h /
+            docker image prune -f || true
+            docker builder prune -af || true
+            log=$(docker inspect --format '{{.LogPath}}' bitrms-website 2>/dev/null) && [ -n "$log" ] && sudo truncate -s 0 "$log" || true
+            sudo journalctl --vacuum-size=50M || true
+            sudo apt-get clean || true
+            echo "--- disk after ---"; df -h /; free -h
+            echo "--- docker usage ---"; docker system df || true
+            echo "--- biggest dirs ---"; sudo du -xh --max-depth=2 / 2>/dev/null | sort -rh | head -12
 
       # Keeps the server's docker-compose.yml in sync with the repo, without
       # touching the .env file that already lives there.
@@ -87,6 +97,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Small box (1 GB RAM, ~7 GB disk). In Nov 2026 the disk hit 100%, the
+      # VM hung, and later even the file copy below failed. Reclaim space
+      # first. Removes only unused images/containers/build cache — running
+      # containers and named volumes (Caddy's TLS certs) are kept.
+      - uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.BITRMS_PROD_HOST }}
+          username: ${{ secrets.BITRMS_PROD_USER }}
+          key: ${{ secrets.BITRMS_PROD_SSH_KEY }}
+          script: |
+            echo "--- disk before ---"; df -h /
+            docker system prune -af || true
+            sudo sh -c 'truncate -s 0 /var/lib/docker/containers/*/*-json.log' || true
+            sudo journalctl --vacuum-size=50M || true
+            sudo apt-get clean || true
+            # Drop a half-created swapfile left by an earlier failed attempt.
+            if [ -f /swapfile ] && ! sudo swapon --show | grep -q /swapfile; then sudo rm -f /swapfile; fi
+            echo "--- disk after ---"; df -h /
+            echo "--- docker usage ---"; docker system df || true
+            echo "--- biggest dirs ---"; sudo du -xh --max-depth=2 / 2>/dev/null | sort -rh | head -12
+
       - uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.BITRMS_PROD_HOST }}
@@ -102,19 +133,6 @@ jobs:
           username: ${{ secrets.BITRMS_PROD_USER }}
           key: ${{ secrets.BITRMS_PROD_SSH_KEY }}
           script: |
-            # Small box (1 GB RAM, ~7 GB disk). In Nov 2026 the disk hit 100%
-            # and the VM hung. Reclaim space BEFORE pulling anything.
-            echo "--- disk before cleanup ---"; df -h /
-            # Unused images/containers/build cache only — running containers
-            # and named volumes (Caddy's TLS certs) are kept.
-            docker system prune -af || true
-            sudo sh -c 'truncate -s 0 /var/lib/docker/containers/*/*-json.log' || true
-            sudo journalctl --vacuum-size=50M || true
-            sudo apt-get clean || true
-            # Drop a half-created swapfile left by an earlier failed attempt.
-            if [ -f /swapfile ] && ! sudo swapon --show | grep -q /swapfile; then sudo rm -f /swapfile; fi
-            echo "--- biggest dirs ---"; sudo du -xh --max-depth=2 / 2>/dev/null | sort -rh | head -12
-
             # 1 GB swap so memory spikes slow the box down instead of hanging
             # it — only when there's room to spare for it.
             if ! sudo swapon --show | grep -q /swapfile; then
